@@ -1,5 +1,5 @@
 # ---- Estágio 1: instala dependências de produção com Poetry (lockfile = build reproduzível) ----
-FROM python:3.13-slim AS builder
+FROM python:3.15-slim AS builder
 
 ENV POETRY_VIRTUALENVS_IN_PROJECT=true \
     POETRY_NO_INTERACTION=1 \
@@ -12,7 +12,7 @@ COPY pyproject.toml poetry.lock ./
 RUN poetry install --only main --no-root
 
 # ---- Estágio 2: imagem final enxuta, sem Poetry, sem compiladores e sem root ----
-FROM python:3.13-slim
+FROM python:3.15-slim
 
 ARG APP_VERSION=dev
 ENV PYTHONDONTWRITEBYTECODE=1 \
