@@ -32,7 +32,7 @@ jobs:
       - name: Validar a tag informada
         run: |
           [[ "$IMAGE_TAG" =~ ^[A-Za-z0-9._-]{1,128}$ ]] || { echo "Tag inválida"; exit 1; }
-      - uses: aws-actions/configure-aws-credentials@v4
+      - uses: aws-actions/configure-aws-credentials@v5
         if: vars.DEPLOY_ENABLED == 'true'
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
