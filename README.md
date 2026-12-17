@@ -84,6 +84,11 @@ flowchart LR
 Logs do pipeline: aba **Actions** do GitHub (cada step e o `docker logs` do container de teste).
 Boas práticas: `permissions` mínimas no topo, `concurrency` para cancelar execuções obsoletas, Dependabot semanal.
 
+### Evidência: pipeline verde
+Execução real no GitHub Actions: o Dependabot abriu um pull request (atualização do `gunicorn`) e o pipeline validou Lint, Testes + cobertura, Auditoria e Build da imagem Docker (com smoke test do container). Os jobs de deploy aparecem como pulados porque o deploy é opcional e só roda com `DEPLOY_ENABLED=true`.
+
+![Pipeline do GitHub Actions verde](docs/img/github-actions-pipeline-pr.png)
+
 ## Checklist de segurança
 | Item | Status | Como |
 |---|---|---|
@@ -187,7 +192,7 @@ terraform init && terraform plan
 **Falhas/limitações encontradas e como foram refatoradas:**
 - *CI/CD:* a primeira ideia de auditoria de dependências (`pip-audit` no ambiente inteiro) gerava falsos alertas do próprio `pip`; refatorada para auditar só o lockfile de produção.
 - *Segurança/Terraform:* a IA não pode validar o Terraform sem o binário; a sintaxe foi verificada por um parser HCL, mas `terraform validate`/`plan` **não** foram executados e a infraestrutura **não** foi aplicada.
-- *Verificação:* testes, lint, cobertura e execução real do gunicorn foram rodados no ambiente de geração; o build da imagem Docker e a execução dos workflows só são verificados no primeiro run no GitHub (confira a aba Actions).
+- *Verificação:* testes, lint, cobertura e execução real do gunicorn foram rodados no ambiente de geração; o build da imagem Docker e os workflows foram validados depois no GitHub Actions (pipeline verde, como mostra a seção [Evidência](#evidência-pipeline-verde)).
 - *Revisão humana:* decisões de segurança (secrets, TLS, IAM, rollback) foram revisadas por mim; o que depende de AWS real está marcado como proposta.
 
 ## Licença
