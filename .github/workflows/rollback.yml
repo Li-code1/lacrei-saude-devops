@@ -1,0 +1,49 @@
+name: Rollback
+
+# Reimplanta uma imagem anterior (tag imutável = SHA do commit), sem rebuild.
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Ambiente"
+        required: true
+        type: choice
+        options: [staging, production]
+      image_tag:
+        description: "Tag da imagem estável anterior (SHA do último deploy saudável)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  rollback:
+    name: Rollback (${{ inputs.environment }}) para ${{ inputs.image_tag }}
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      IMAGE_TAG: ${{ inputs.image_tag }}
+      TARGET_ENV: ${{ inputs.environment }}
+    steps:
+      - name: Validar a tag informada
+        run: |
+          [[ "$IMAGE_TAG" =~ ^[A-Za-z0-9._-]{1,128}$ ]] || { echo "Tag inválida"; exit 1; }
+      - uses: aws-actions/configure-aws-credentials@v4
+        if: vars.DEPLOY_ENABLED == 'true'
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Reimplantar imagem anterior (modelo)
+        run: |
+          echo "Reimplantando ${GITHUB_REPOSITORY,,}:${IMAGE_TAG} em ${TARGET_ENV}"
+          # aws ecs update-service --cluster "$TARGET_ENV" --service lacrei-devops \
+          #   --task-definition lacrei-devops:<revisão-anterior>
+      - name: Smoke test pós-rollback (confere a versão no /health)
+        if: vars.DEPLOY_ENABLED == 'true'
+        run: |
+          URL="${{ inputs.environment == 'production' && vars.PRODUCTION_URL || vars.STAGING_URL }}"
+          curl -fsS --retry 10 --retry-delay 6 "$URL/health" | grep "$IMAGE_TAG"

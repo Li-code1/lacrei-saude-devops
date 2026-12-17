@@ -1,0 +1,5 @@
+# Copie para terraform.tfvars (já ignorado pelo Git) e preencha. Valores abaixo são placeholders.
+aws_region        = "us-east-1"
+github_repository = "SEU-USUARIO/lacrei-saude-devops"
+oidc_provider_arn = "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com"
+alert_email       = "voce@example.com"

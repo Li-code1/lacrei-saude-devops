@@ -1,0 +1,39 @@
+[tool.poetry]
+name = "lacrei-saude-devops"
+version = "1.0.0"
+description = "API Django mínima + pipeline CI/CD seguro - Desafio Técnico DevOps Lacrei Saúde"
+authors = ["Liliane Lima"]
+readme = "README.md"
+package-mode = false
+
+[tool.poetry.dependencies]
+python = ">=3.12,<4.0"
+django = "^5.2"
+gunicorn = "^23.0"
+python-dotenv = "^1.0"
+
+[tool.poetry.group.dev.dependencies]
+ruff = ">=0.12"
+coverage = "^7.6"
+
+[build-system]
+requires = ["poetry-core>=1.8"]
+build-backend = "poetry.core.masonry.api"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.coverage.run]
+source = ["apps", "config"]
+omit = ["*/tests*", "config/wsgi.py", "config/asgi.py"]
+
+[tool.coverage.report]
+fail_under = 80
+show_missing = true

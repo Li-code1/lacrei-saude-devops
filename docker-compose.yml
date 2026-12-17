@@ -1,0 +1,13 @@
+services:
+  web:
+    build:
+      context: .
+      args:
+        APP_VERSION: local
+    env_file: .env
+    ports:
+      - "8000:8000"
+    read_only: true          # sistema de arquivos somente leitura
+    cap_drop: [ALL]          # sem capabilities do Linux
+    security_opt:
+      - no-new-privileges:true

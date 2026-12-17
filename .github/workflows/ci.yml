@@ -1,0 +1,178 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+
+# Menor privilégio: o token do workflow só lê o repositório; jobs que precisam de mais declaram o seu.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Lint (Ruff)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Instalar Poetry e dependências
+        run: |
+          pip install poetry
+          poetry install --no-interaction --no-root
+      - name: Ruff check
+        run: poetry run ruff check .
+      - name: Ruff format
+        run: poetry run ruff format --check .
+
+  test:
+    name: Testes + cobertura
+    runs-on: ubuntu-latest
+    env:
+      # Secret do repositório (Settings > Secrets and variables > Actions).
+      # Sem ele, usa um valor descartável que só existe no CI. Nenhum segredo real é versionado.
+      DJANGO_SECRET_KEY: ${{ secrets.DJANGO_SECRET_KEY || 'ci-only-secret-key-not-used-anywhere-else' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Instalar Poetry e dependências
+        run: |
+          pip install poetry
+          poetry install --no-interaction --no-root
+      - name: Checagem do projeto Django
+        run: poetry run python manage.py check
+      - name: Testes com cobertura (mínimo 80%)
+        run: |
+          poetry run coverage run manage.py test -v 2
+          poetry run coverage report
+
+  security:
+    name: Auditoria de dependências (pip-audit)
+    runs-on: ubuntu-latest
+    # Informativo: uma CVE nova publicada hoje não deve bloquear o deploy de um hotfix.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Auditar somente dependências de produção do lockfile
+        run: |
+          pip install poetry poetry-plugin-export pip-audit
+          poetry export --only main --format requirements.txt --without-hashes -o /tmp/requirements.txt
+          pip-audit -r /tmp/requirements.txt --no-deps --disable-pip
+
+  build:
+    name: Build da imagem Docker
+    runs-on: ubuntu-latest
+    needs: [lint, test]
+    permissions:
+      contents: read
+      packages: write
+    env:
+      APP_SECRET: ${{ secrets.DJANGO_SECRET_KEY || 'ci-only-secret-key-not-used-anywhere-else' }}
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: meta
+        name: Nome da imagem (GHCR exige minúsculas)
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - name: Build local da imagem (para o smoke test)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: lacrei-devops:ci
+          build-args: APP_VERSION=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Smoke test do container (health + usuário não-root)
+        run: |
+          docker run -d --name app -p 8000:8000 \
+            -e DJANGO_SECRET_KEY="$APP_SECRET" \
+            -e DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1 \
+            lacrei-devops:ci
+          for i in $(seq 1 20); do
+            curl -fsS http://localhost:8000/health && break || sleep 2
+          done
+          curl -fsS http://localhost:8000/health | grep "${GITHUB_SHA}"
+          test "$(docker exec app id -u)" != "0"
+          echo "OK: /health responde com a versão do commit e o container roda sem root"
+      - name: Logs do container (stdout/stderr)
+        if: always()
+        run: docker logs app
+      - name: Login no GHCR (somente em push)
+        if: github.event_name == 'push'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publicar imagem (tag imutável = SHA do commit)
+        if: github.event_name == 'push'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.image }}:${{ github.sha }}
+            ${{ steps.meta.outputs.image }}:${{ github.ref_name }}
+          build-args: APP_VERSION=${{ github.sha }}
+          cache-from: type=gha
+
+  # ---- DEPLOY (opcional) ----------------------------------------------------------------
+  # Só roda com a variável de repositório DEPLOY_ENABLED=true. Autentica na AWS via OIDC
+  # (sem chaves de acesso de longa duração). Os comandos de deploy são modelos comentados.
+  deploy-staging:
+    name: Deploy - staging
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
+    needs: build
+    runs-on: ubuntu-latest
+    environment: staging
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Deploy (modelo)
+        run: |
+          echo "Imagem: ${{ needs.build.outputs.image }}:${{ github.sha }}"
+          # aws ecs update-service --cluster staging --service lacrei-devops --force-new-deployment
+      - name: Smoke test
+        run: curl -fsS --retry 10 --retry-delay 6 "${{ vars.STAGING_URL }}/health"
+
+  deploy-production:
+    name: Deploy - produção (aprovação manual)
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.DEPLOY_ENABLED == 'true'
+    needs: build
+    runs-on: ubuntu-latest
+    environment: production # configure "Required reviewers" neste environment
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Deploy (modelo)
+        run: |
+          echo "Imagem: ${{ needs.build.outputs.image }}:${{ github.sha }}"
+          # aws ecs update-service --cluster production --service lacrei-devops --force-new-deployment
+      - name: Smoke test
+        run: curl -fsS --retry 10 --retry-delay 6 "${{ vars.PRODUCTION_URL }}/health"
